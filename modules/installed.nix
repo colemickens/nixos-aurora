@@ -100,7 +100,7 @@ let
   update = pkgs.writeShellApplication {
     name = "aurora-update";
     # git reads nixos-aurora's main history to check channel updates.
-    runtimeInputs = [ config.nix.package pkgs.nixos-rebuild pkgs.git ];
+    runtimeInputs = [ config.nix.package pkgs.git ];
     text = ''
       exec ${pkgs.python3}/bin/python3 ${../scripts/aurora-update.py} \
         --configured-input ${lib.escapeShellArg config.aurora.update.inputName} \
