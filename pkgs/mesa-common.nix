@@ -1,7 +1,7 @@
 # Source, compiler and dependency settings shared by the explicit Mesa outputs.
 { lib, mesa, src, version, llvmPackages, spirv-tools, stdenv
 , mesa-libclc, spirv-llvm-translator, lm_sensors, libunwind
-, rustc, rust-bindgen, rust-cbindgen, valgrind-light
+, rustc, rust-bindgen, rust-bindgen-unwrapped, rust-cbindgen, valgrind-light
 , wayland-protocols, fetchurl
 , commit, guest ? false, nvkCrates ? [ ] }:
 let
@@ -17,10 +17,20 @@ let
         hash = "sha256-RGDCDPz2i5lKXuIG7RX8Ga0xLxbJYHUYboOw4/SqSKU=";
       };
     });
+  mesaBindgen =
+    if (rust-bindgen-unwrapped.clang.version or "") == llvmPackages.clang.version then
+      rust-bindgen
+    else
+      rust-bindgen.override {
+        rust-bindgen-unwrapped = rust-bindgen-unwrapped.override {
+          rustc = rustc // { inherit llvmPackages; };
+        };
+      };
 in
 (mesa.override {
   stdenv = if guest then stdenv else llvmPackages.stdenv;
   wayland-protocols = waylandProtocols;
+  rust-bindgen = if (!guest && nvkCrates != [ ]) then mesaBindgen else rust-bindgen;
 }).overrideAttrs (old: {
   inherit src version;
   passthru = (old.passthru or { }) // { auroraCommit = commit; };
