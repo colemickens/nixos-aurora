@@ -260,6 +260,7 @@ in {
     checkPhase = ''
       runHook preCheck
       export XDG_DATA_DIRS="${final.gsettings-desktop-schemas}/share/gsettings-schemas/${final.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+      ninja data/gschemas.compiled
       meson test --no-rebuild --print-errorlogs gcm-self-test ambient-policy ambient-service
       runHook postCheck
     '';
