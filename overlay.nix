@@ -249,6 +249,12 @@ in {
       (stableFile ./patches/gnome-settings-daemon-ambient-brightness-neutral.patch)
       (stableFile ./patches/gnome-settings-daemon-ambient-brightness-log-curve.patch)
     ];
+    postPatch = (old.postPatch or "") + ''
+      if ! grep -q '^compiled_schemas = custom_target' data/meson.build; then
+        substituteInPlace data/meson.build \
+          --replace-fail "custom_target('compile-schemas'," "compiled_schemas = custom_target('compile-schemas',"
+      fi
+    '';
     nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ final.dbus ];
     doCheck = true;
     checkPhase = ''
