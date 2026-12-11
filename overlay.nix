@@ -533,10 +533,14 @@ in {
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
-  uboot-asahi = prev.uboot-asahi.overrideAttrs (_old: {
+  uboot-asahi = prev.uboot-asahi.overrideAttrs (old: {
     src = source "uboot-aurora";
     version = pins.uboot-aurora.version;
     patches = [ ];
+    # U-Boot publishes this release string in /chosen/u-boot,version.
+    makeFlags = (old.makeFlags or [ ]) ++ [
+      "LOCALVERSION=-g${builtins.substring 0 12 pins.uboot-aurora.commit}"
+    ];
   });
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";
