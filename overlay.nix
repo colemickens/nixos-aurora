@@ -536,7 +536,14 @@ in {
   uboot-asahi = prev.uboot-asahi.overrideAttrs (old: {
     src = source "uboot-aurora";
     version = pins.uboot-aurora.version;
-    patches = [ ];
+    patches = [ ./patches/uboot-j704-start-keyboard-before-grub.patch ];
+    extraConfig = (old.extraConfig or "") + ''
+      CONFIG_APPLE_MTP_KEYB_T8142_HANDOFF=y
+      CONFIG_LOCALVERSION="-j704-grub-trial1"
+      # CONFIG_TOOLS_MKEFICAPSULE is not set
+      # CONFIG_TOOLS_KWBIMAGE is not set
+      # CONFIG_TOOLS_LIBCRYPTO is not set
+    '';
     # U-Boot publishes this release string in /chosen/u-boot,version.
     makeFlags = (old.makeFlags or [ ]) ++ [
       "LOCALVERSION=-g${builtins.substring 0 12 pins.uboot-aurora.commit}"
