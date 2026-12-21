@@ -37,7 +37,7 @@ assert json.load(sys.stdin)["host"]["c"]["id"] == "clang", "Mesa must use the se
       --libdir=${if guest && llvmPackages.stdenv.hostPlatform.is64bit then "lib64" else "lib"} \
       --buildtype=release "''${mesonFlags[@]}" \
       ${lib.optionalString (!guest) "-Dvulkan-layers=device-select"} \
-      --native-file tools.ini -Dllvm=disabled -Dspirv-tools=disabled \
+      --native-file tools.ini -Dllvm=${if guest then "disabled" else "enabled"} -Dspirv-tools=disabled \
       -Dmesa-clc=system -Dprecomp-compiler=system -Dbuild-tests=true
     runHook postConfigure
     cd build
@@ -110,6 +110,7 @@ layer_json.write_text(json.dumps(layer_data, indent=2) + "\n")
 PYFIX
     patchelf --add-rpath ${vulkan-loader}/lib "$out"/lib/libgallium*.so
   '';
-  disallowedRequisites = [ llvmPackages.libllvm spirv-tools ];
+  # Native Mesa links LLVM for llvmpipe; the guest builds must not.
+  disallowedRequisites = lib.optionals guest [ llvmPackages.libllvm ] ++ [ spirv-tools ];
   allowedReferences = if guest then [ "out" ] else null;
 })
