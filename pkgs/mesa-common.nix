@@ -61,9 +61,12 @@ in
     old.nativeBuildInputs else old.nativeBuildInputs;
   mesonFlags = [
     "-Dplatforms=x11,wayland"
-    "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe"
+    # For Aurora as a VM guest: virgl drives virtio-gpu with 3D, and llvmpipe
+    # renders in software without it. The guest builds must not link LLVM, so
+    # they keep softpipe only.
+    "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe${lib.optionalString (!guest) ",llvmpipe,virgl"}"
     "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau"}"
-    "-Damd-use-llvm=false" "-Ddraw-use-llvm=false"
+    "-Damd-use-llvm=false" "-Ddraw-use-llvm=${lib.boolToString (!guest)}"
     "-Dgallium-va=${if guest then "disabled" else "enabled"}"
     "-Dvulkan-layers=" "-Dglvnd=enabled" 
     "-Degl=enabled" "-Dgbm=enabled" "-Dglx=dri" "-Dgles1=enabled"

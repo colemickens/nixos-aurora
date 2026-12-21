@@ -87,7 +87,7 @@ let
         src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
       }) (pin.extra_sources or { });
     })).overrideAttrs (old: {
-      # Preserve the conventional interface without retaining LLVM in GL's closure.
+      # Preserve the conventional interface; Rusticl is a separate package.
       passthru = old.passthru // { opencl = rusticl; };
     });
     aurora-lavapipe = final.callPackage ./lavapipe.nix hostArgs;
