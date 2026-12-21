@@ -99,8 +99,8 @@ let
             libGL
             gtk2
             # Valve's native UI, browser and graphics-query dependencies.
-            libSM
-            libICE
+            libsm
+            libice
             SDL2
             ibus
             nss
