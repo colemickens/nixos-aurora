@@ -65,7 +65,7 @@ in
     # renders in software without it. The guest builds must not link LLVM, so
     # they keep softpipe only.
     "-Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe${lib.optionalString (!guest) ",llvmpipe,virgl"}"
-    "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau"}"
+    "-Dvulkan-drivers=${if guest then "asahi,amd,intel,intel_hasvk" else "asahi,amd,intel,intel_hasvk,nouveau,virtio"}"
     "-Damd-use-llvm=false" "-Ddraw-use-llvm=${lib.boolToString (!guest)}"
     "-Dgallium-va=${if guest then "disabled" else "enabled"}"
     "-Dvulkan-layers=" "-Dglvnd=enabled" 
