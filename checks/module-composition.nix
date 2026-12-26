@@ -36,6 +36,10 @@ let
   adoptKeyInStore = installed.extendModules {
     modules = [ { aurora.secureBoot.keyDir = "${builtins.storeDir}/unsafe-keys"; } ];
   };
+  # nixpkgs' kernel does not declare auroraCtxrExecmem.
+  kernelWithoutCtxr = installed.extendModules {
+    modules = [ ({ pkgs, ... }: { boot.kernelPackages = lib.mkForce pkgs.linuxPackages; }) ];
+  };
   upgradePackage = installed.pkgs.aurora-speaker-upgrade;
   # avd-fw 6062e851, whose 0x12000-byte v4 image the T8122 (M3) device tree
   # of linux#2586 no longer fits.
@@ -113,6 +117,10 @@ let
 in
 assert lib.assertMsg (installed.config.system.stateVersion == "25.11")
   "Aurora must preserve the host's initial stateVersion";
+assert lib.assertMsg
+  (hasFailedAssertion "CONFIG_ARM64_CTXR_EXECMEM" kernelWithoutCtxr
+    && !(hasFailedAssertion "CONFIG_ARM64_CTXR_EXECMEM" installed))
+  "A monitor-free aura must refuse a kernel without CONFIG_ARM64_CTXR_EXECMEM";
 assert lib.assertMsg (preservesHostFile installed.config && preservesHostFile disabled.config)
   "Aurora must preserve host GRUB files and suppress the unchecked Stage 2 copy";
 assert lib.assertMsg
