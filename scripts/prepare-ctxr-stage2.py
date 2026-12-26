@@ -7,9 +7,10 @@ a Mach-O Stage 1. prepare-stage2.py refuses boot-*.bin in its output directory,
 so this runs after it. A second run replaces what the first one wrote.
 
 Any problem fails an image build. With --keep-going, for a rebuild that runs on
-every Mac, a problem with one file only leaves that file out.
+every Mac, a problem with one file only leaves that file out. With --board only
+that board's file is written, and none if it does not boot a Mach-O Stage 1.
 
-usage: prepare-ctxr-stage2.py [--keep-going] SOURCE [OUTPUT]
+usage: prepare-ctxr-stage2.py [--keep-going] [--board BOARD] SOURCE [OUTPUT]
 """
 import argparse
 import json
@@ -97,7 +98,7 @@ def copy(source, target):
         raise ValueError(f'{target.name} does not match {source.name}')
 
 
-def prepare(source, output, keep_going=False):
+def prepare(source, output, keep_going=False, only=None):
     def attempt(step):
         try:
             step()
@@ -110,7 +111,9 @@ def prepare(source, output, keep_going=False):
 
     output.mkdir(parents=True, exist_ok=True)
     written = []
-    if (source / 'boot.bin').is_file():
+    if only and not (source / f'boot-{only}.bin').is_file():
+        raise ValueError(f'no board Stage 2 for {only}')
+    if not only and (source / 'boot.bin').is_file():
         if attempt(lambda: copy(source / 'boot.bin', output / 'boot-ctxr.bin')):
             written.append('boot-ctxr.bin')
     boards = set()
@@ -123,10 +126,10 @@ def prepare(source, output, keep_going=False):
 
     for path in sorted(source.iterdir()):
         found = BOARD_FILE.fullmatch(path.name)
-        if found:
+        if found and only in (None, found[1]):
             attempt(lambda: add_board(path, found[1]))
     missing = [board for board in REQUIRED_BOARDS if board not in boards]
-    if missing and not keep_going:
+    if missing and not keep_going and not only:
         raise ValueError('no board Stage 2 for ' + ', '.join(missing))
     return written
 
@@ -134,11 +137,12 @@ def prepare(source, output, keep_going=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--keep-going', action='store_true')
+    parser.add_argument('--board', help='write only this board\'s file, e.g. j704')
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path, nargs='?')
     args = parser.parse_args()
     try:
-        written = prepare(args.source, args.output or args.source, args.keep_going)
+        written = prepare(args.source, args.output or args.source, args.keep_going, args.board)
     except (OSError, ValueError) as error:
         sys.exit(f'CTXR Stage 2 preparation failed: {error}')
     print(json.dumps(written))

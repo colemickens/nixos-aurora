@@ -1076,6 +1076,35 @@ Asahi speaker graph.
 
 **Declared in:** [audio.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/audio.nix)
 
+## `aurora.stage2.board`
+
+Board identifier of the Mac this system is installed on, without the
+`apple,` prefix (the first entry of `/proc/device-tree/compatible`).
+When set, it alone decides which Stage 2 is installed and under which
+name: the build selects them, and only this board's CTXR image is
+built. On the Mac and in a VM that boots the Mac's own disk the result
+is the same. A Mac that is another board refuses the install. A VM
+stages the Stage 2 as a trial for the next boot of the Mac, and must
+have the real ESP, not a copy. If the Mac's Stage 1 loads a file other
+than the packaged one, set `bootFile` as well.
+
+Required while `aurora.stage2.enable` is on: Stage 2 carries the device
+trees the kernel boots with, so a rebuild must know which Mac it is
+for. Installer images record it in `/etc/nixos/machine.nix` on first
+boot. On the Mac, this prints it:
+
+```
+tr '\0' '\n' < /proc/device-tree/compatible | sed -n '1s/^apple,//p'
+```
+
+**Type:** null or string matching the pattern [jk][0-9]+[a-z]*
+
+**Default:** `null`
+
+**Example:** `"j704"`
+
+**Declared in:** [installed.nix](https://github.com/aurora-silicon/nixos-aurora/blob/main/modules/installed.nix)
+
 ## `aurora.stage2.bootFile`
 
 ESP Stage 2 filename configured in the enrolled Stage 1, relative to

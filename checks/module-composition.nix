@@ -11,6 +11,10 @@ let
   disabled = installed.extendModules {
     modules = [ { aurora.stage2.enable = false; } ];
   };
+  # An installed system: not one of the images makeSystem builds.
+  withoutBoard = installed.extendModules {
+    modules = [ { aurora.stage2.genericImage = lib.mkForce false; } ];
+  };
   customPortal = installed.extendModules {
     modules = [ { xdg.portal.config.common.default = [ "host-portal" ]; } ];
   };
@@ -123,6 +127,13 @@ assert lib.assertMsg
   (lib.hasInfix "aurora-install-stage2" installed.config.boot.loader.grub.extraInstallCommands
     && !(lib.hasInfix "aurora-install-stage2" disabled.config.boot.loader.grub.extraInstallCommands))
   "Disabling Aurora Stage 2 updates must leave the ESP Stage 2 unchanged";
+assert lib.assertMsg
+  (let needsBoard = hasFailedAssertion "Set aurora.stage2.board"; in
+    needsBoard withoutBoard
+    && !(needsBoard (withoutBoard.extendModules { modules = [ { aurora.stage2.board = "j704"; } ]; }))
+    && !(needsBoard (withoutBoard.extendModules { modules = [ { aurora.stage2.enable = false; } ]; }))
+    && !(needsBoard installed))
+  "Only images and systems without Stage 2 updates may leave aurora.stage2.board unset";
 assert lib.assertMsg
   (!userOverrides.config.programs.firefox.enable
     && !userOverrides.config.security.pam.services.sudo.fprintAuth

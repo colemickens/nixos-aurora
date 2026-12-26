@@ -4,6 +4,7 @@ let
   probe = imageProbe.config;
   disabled = (imageProbe.extendModules { modules = [ { aurora.stage2.enable = false; } ]; }).config;
   explicit = (imageProbe.extendModules { modules = [ { aurora.stage2.bootFile = "boot.bin"; } ]; }).config;
+  configured = (imageProbe.extendModules { modules = [ { aurora.stage2.board = "j704"; } ]; }).config;
   text = value: builtins.unsafeDiscardStringContext (toString value);
   commit = probe.systemd.services.aurora-stage2-commit;
   guard = probe.systemd.services.aurora-stage2-guard;
@@ -44,6 +45,10 @@ let
         (text explicit.system.preSwitchChecks.aurora-stage2-dt-abi)
       && !(lib.hasInfix "--boot-file" (text probe.boot.loader.grub.extraInstallCommands))
       && !(lib.hasInfix "--boot-file" (text probe.system.preSwitchChecks.aurora-stage2-dt-abi));
+    "aurora.stage2.board builds that board's CTXR image alone and selects the Stage 2" =
+      lib.hasInfix "/ctxr j704\n" (text configured.system.build.auroraStage2.buildCommand)
+      && lib.hasInfix "$out/selected/boot-ctxr.bin" (text configured.system.build.auroraStage2.buildCommand)
+      && !(lib.hasInfix "$out/selected" (text probe.system.build.auroraStage2.buildCommand));
     "aurora.stage2.enable = false leaves out the trial and its checks" =
       !(disabled.systemd.services ? aurora-stage2-commit) && !(disabled.systemd.timers ? aurora-stage2-guard)
       && !(disabled.system.preSwitchChecks ? aurora-stage2-dt-abi)

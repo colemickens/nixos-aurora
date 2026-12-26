@@ -8,6 +8,10 @@ only what differs on NixOS:
 
 - The Stage 2 is built and checked with the system (modules/installed.nix),
   so the installer takes that file instead of composing one from /boot.
+  NixosUpdate.selection() alone decides which file that is and what it is
+  called on the ESP. With aurora.stage2.board the build already did
+  (selected/), and this machine's device tree has no say in it: a Mac must be
+  that board, and anywhere else (a VM on the Mac's disk) gets the same answer.
 - The kernels that must keep booting with the shared device trees are those
   of the generations GRUB lists. Each NixOS generation declares its kernel's
   DT ABI generation in `aurora-dtb-abi`; one without the file has the
@@ -110,6 +114,11 @@ def mirror_identity(root, env):
     subprocess.run([env['AURORA_SEP_MIRROR']], check=True, timeout=90)
 
 
+def digest_file(image):
+    """The digest the build recorded beside a Stage 2 image it checked."""
+    return image.with_name(image.name + '.sha256')
+
+
 class NixosUpdate(bootchain.Update):
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False, boot_file=None):
         super().__init__(root, env, allow_downgrade)
@@ -119,6 +128,22 @@ class NixosUpdate(bootchain.Update):
         # must not move installs, trials and commits to another file.
         self.boot_file = boot_file
         self._generations = None
+        # What this machine is. An image build has no device tree at all.
+        live = self.compatibles()
+        on_mac = any(value.startswith('apple,') for value in live)
+        self.elsewhere = bool(live) and not on_mac
+        # aurora.stage2.board: the build holds the root compatible of that
+        # board's device tree, which from here on replaces the live one.
+        directory = self.env.get('AURORA_STAGE2_DIR')
+        self.stage2_dir = self.path(directory) if directory else None
+        self.declared = self.stage2_dir is not None and (self.stage2_dir / 'board-compatible').is_file()
+        self.live_board = None
+        if self.declared:
+            if on_mac:
+                self.live_board = next((value for value in live if re.fullmatch(r'apple,[jk][a-z0-9]+', value)), 'unknown')
+            self.env = dict(self.env, AURORA_DEVICE_TREE_COMPATIBLE=f'{directory}/board-compatible')
+        # The configured Mac's Stage 2, written where that Mac cannot be seen.
+        self.for_mac = self.declared and not on_mac
         # nixos-rebuild runs the bootloader install under systemd-run, which drops
         # the caller's environment, so a one-run downgrade is a flag file that
         # install consumes: `sudo touch /var/lib/aurora-stage2/allow-downgrade`.
@@ -137,27 +162,58 @@ class NixosUpdate(bootchain.Update):
             self.downgrade_flag.unlink()
 
     def aura_path(self):
-        if self.env.get('AURORA_STAGE2_DIR'):
-            return self.path(self.env['AURORA_STAGE2_DIR']) / 'aura.bin'
+        if self.stage2_dir:
+            return self.stage2_dir / 'aura.bin'
         return super().aura_path()
+
+    def selection(self):
+        """The build's Stage 2 for this system, and the m1n1/ file it goes to.
+
+        The file is None for the boot-time services of a system without
+        aurora.stage2.board, which only need the name.
+        """
+        if self.declared:
+            links = sorted((self.stage2_dir / 'selected').iterdir())
+            if len(links) != 1 or links[0].name not in BOOT_FILES:
+                raise Refused('the build does not select one Stage 2 for aurora.stage2.board')
+            return links[0].resolve(), self.boot_name(links[0].name)
+        board = self.ctxr_board()
+        name = 'boot-ctxr.bin' if board else 'boot.bin'
+        image = f'ctxr/boot-ctxr-{board.removeprefix("apple,")}.bin' if board else name
+        return self.stage2_dir and self.stage2_dir / image, self.boot_name(name)
 
     def boot_name(self, default):
         """The m1n1/ file the Stage 2 goes to: `default`, or the checked --boot-file."""
         if self.boot_file is None:
             return default
-        if self.boot_file == 'boot-ctxr.bin' and not self.ctxr_board():
+        if self.boot_file == 'boot-ctxr.bin' and default != 'boot-ctxr.bin':
             raise Refused('--boot-file boot-ctxr.bin needs a CTXR selection (an aura without the monitor '
                           'on a Mach-O Mac), and this Mac has none: its Stage 1 loads the combined '
                           'boot.bin, which would no longer be refreshed')
         return self.boot_file
 
     def target(self):
-        if self.boot_file is None:
-            return super().target()
         name = self.env.get('TARGET')
         if not name:
             raise Refused('the entry point has not mounted a target ESP')
-        return self.path(name).with_name(self.boot_name(None))
+        return self.path(name).with_name(self.selection()[1])
+
+    def supports_trial(self):
+        # Off the Mac its Stage 1 version is unknown. Stage a trial anyway: a
+        # Stage 1 without aura-try ignores it and boots the live file.
+        return self.for_mac or super().supports_trial()
+
+    def stage2_version(self):
+        if self.for_mac:
+            target = self.target()
+            return (bootchain.aura_tag(target.read_bytes()) or '' if target.is_file() else ''), True
+        return super().stage2_version()
+
+    def check_board(self):
+        """Refuse to write another board's Stage 2 on a Mac. A VM has no board to compare."""
+        if self.live_board is not None and self.live_board != self.board():
+            raise Refused(f'aurora.stage2.board is {self.board().removeprefix("apple,")}, but this Mac is '
+                          f'{self.live_board.removeprefix("apple,")}')
 
     def check_boot_file(self, target):
         """Refuse an explicit --boot-file this boot cannot vouch for, before any write.
@@ -178,6 +234,11 @@ class NixosUpdate(bootchain.Update):
                           f'Stage 1 {version} would have {relative} replaced directly')
 
     def stage1_hold(self, target):
+        if self.for_mac:
+            return None  # Staged as a trial: the Mac's own Stage 1 decides, and falls back.
+        if self.elsewhere:
+            return ('this machine is not a Mac and aurora.stage2.board is not set, so its Stage 2 '
+                    "cannot be selected here; set it, or run 'sudo nixos-rebuild boot' on the Mac itself")
         hold = super().stage1_hold(target)
         if hold is not None or self.boot_file is None:
             return hold
@@ -362,6 +423,10 @@ class NixosUpdate(bootchain.Update):
                       f'After checking that a configuration you keep boots, {removal} '
                       'and run `sudo nixos-rebuild boot` again. No generation is removed automatically.')
 
+    def commit(self):
+        self.check_board()
+        super().commit()
+
     # The trial, as bootchain.Update stages it.
 
     def withdraw(self, digest):
@@ -391,11 +456,28 @@ class NixosUpdate(bootchain.Update):
         print(f'Withdrew the untried Stage 2 trial {relative}: this install selects another image')
         return False
 
+    def forget_lost_attempt(self, digest):
+        """Drop the attempt record of a candidate that never reached this ESP.
+
+        A VM can be given a throwaway copy of the ESP while /var is the Mac's
+        own. A candidate that was tried stays on the ESP as .next or .failed-*.
+        """
+        path, recorded = self.attempt(digest)
+        if recorded is None or recorded.get('result') is not None:
+            return
+        target, candidate, _, _, _ = self.trial_paths()
+        if target.with_name(f'{target.name}.failed-{digest}').exists():
+            return
+        if candidate.is_file() and hashlib.sha256(candidate.read_bytes()).hexdigest() == digest:
+            return
+        path.unlink()
+
     def stage_trial(self, selected, payload):
         # bootchain.py withdraws an armed candidate that fails its Stage 1 or downgrade check.
         if self.withdraw(selected) and self.stage2_hold(self.target(), payload) is None:
             print(f'Stage 2 trial {selected} is already armed')
             return
+        self.forget_lost_attempt(selected)
         super().stage_trial(selected, payload)
 
     def replace(self, target, previous, payload):
@@ -420,21 +502,19 @@ class NixosUpdate(bootchain.Update):
 
     # Entry points.
 
-    def selected_source(self):
-        """The Stage 2 file this Mac takes from the build, as install-stage2.sh selects it."""
-        directory = self.path(self.env['AURORA_STAGE2_DIR'])
-        board = self.ctxr_board()
-        if board:
-            return directory / 'ctxr' / f'boot-ctxr-{board.removeprefix("apple,")}.bin', self.boot_name('boot-ctxr.bin')
-        return directory / 'boot.bin', self.boot_name('boot.bin')
+    def missing(self, source):
+        """Whether the build left out a detected Mac's CTXR image (it warned), so there is nothing to install."""
+        return (not self.declared and source.parent.name == 'ctxr'
+                and not (source.is_file() and source.stat().st_size and digest_file(source).is_file()))
 
     def check(self):
         """Before a switch: refuse a Stage 2 change the listed generations cannot boot."""
-        source, name = self.selected_source()
+        self.check_board()
+        source, name = self.selection()
         target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
         self.check_other_trial(target)
-        if not source.is_file():
-            return  # The installer only warns; nothing is written.
+        if self.missing(source):
+            return  # install only warns; nothing is written.
         self.check_boot_file(target)
         payload = source.read_bytes()
         try:
@@ -452,8 +532,14 @@ class NixosUpdate(bootchain.Update):
         self.check_generations()
 
     def install(self):
-        payload = self.path(self.env['AURORA_STAGE2_SOURCE']).read_bytes()
-        if hashlib.sha256(payload).hexdigest() != self.env.get('AURORA_STAGE2_SHA256'):
+        self.check_board()
+        source, name = self.selection()
+        if self.missing(source):
+            print(f'aurora-stage2 install: warning: this build has no Stage 2 for {self.board().removeprefix("apple,")}, '
+                  f'so m1n1/{name} was left unchanged', file=sys.stderr)
+            return
+        payload = source.read_bytes()
+        if not payload or digest_file(source).read_text().strip() != hashlib.sha256(payload).hexdigest():
             raise Refused('the Stage 2 input does not match its digest')
         # The built image as aurora-secboot's stage2 hook returns it: signed with the owner's
         # Stage 2 key when signing is on (AURORA_STAGE2_SIGNER), else unchanged. The signature is

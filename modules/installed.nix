@@ -44,6 +44,8 @@ let
   # move an install, check, commit or guard to another file.
   bootFileArg = lib.optionalString (cfg.bootFile != null)
     "--boot-file ${lib.escapeShellArg cfg.bootFile} ";
+  # With aurora.stage2.board the build selects the Stage 2 and its m1n1/ file.
+  configured = cfg.board != null;
   stage2Parser = pkgs.writeTextDir "stage2.py" (builtins.readFile ../scripts/stage2.py);
   # The combined Stage 2, built as the Apple Silicon module builds
   # system.build.m1n1 but with only the Mac device trees, t6*.dtb and t81*.dtb,
@@ -88,12 +90,26 @@ let
       --aura ${aura}/lib/m1n1/m1n1.bin ${lib.concatMapStringsSep " " (board: "--require-board ${lib.escapeShellArg board}") cfg.requiredBoards} \
       > $out/manifest.json
     sha256sum $out/boot.bin | cut -d' ' -f1 > $out/boot.bin.sha256
+    ${lib.optionalString configured ''
+      compatible=$(${pkgs.buildPackages.dtc}/bin/fdtget -t s ${dtbs}/t*-${cfg.board}.dtb / compatible)
+      [[ $compatible == "apple,${cfg.board} "* ]]
+      printf '%s\0' $compatible > $out/board-compatible
+    ''}
     if [[ -e ${aura}/share/aura/monitor-free ]]; then
       touch $out/monitor-free
       ${pkgs.runtimeShell} ${../scripts/build-ctxr-stage2.sh} ${../scripts/check-stage2.py} \
         ${../scripts/prepare-stage2.py} ${../scripts/prepare-ctxr-stage2.py} \
-        $out/boot.bin ${aura}/lib/m1n1/m1n1.bin $out/ctxr
+        $out/boot.bin ${aura}/lib/m1n1/m1n1.bin $out/ctxr ${lib.optionalString configured cfg.board}
     fi
+    ${lib.optionalString configured ''
+      # The one Stage 2 this system installs, named for the m1n1/ file it goes to.
+      mkdir $out/selected
+      if [[ -e $out/ctxr/boot-ctxr-${cfg.board}.bin ]]; then
+        ln -s ../ctxr/boot-ctxr-${cfg.board}.bin $out/selected/boot-ctxr.bin
+      else
+        ln -s ../boot.bin $out/selected/boot.bin
+      fi
+    ''}
   '';
   installStage2 = pkgs.writeShellApplication {
     name = "aurora-install-stage2";
@@ -115,8 +131,9 @@ let
       ESP_ROOT=$esp
       ESP_DEVICE=$(findmnt -n -o SOURCE --mountpoint "$esp" | tail -n 1)
       ESP_FSTYPE=$(findmnt -n -o FSTYPE --mountpoint "$esp" | tail -n 1)
-      # bootchain.py takes m1n1/boot-ctxr.bin instead on a Mac that boots it.
+      # aurora-stage2 picks the file in this directory, as install did.
       TARGET=$esp/m1n1/boot.bin
+      ${lib.optionalString configured "export AURORA_STAGE2_DIR=${stage2}"}
       AURORA_MONITOR_FREE_MARKER=${aura}/share/aura/monitor-free
       AURORA_BOOTLOADER=${bootloader}
       AURORA_CONFIGURATION_LIMIT=${configurationLimit}
@@ -169,6 +186,40 @@ in {
         hook checks again before writing Stage 2. Correct the filename or remove
         the override to return to packaged-layout handling.
       '';
+    };
+    board = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[jk][0-9]+[a-z]*");
+      default = null;
+      example = "j704";
+      description = ''
+        Board identifier of the Mac this system is installed on, without the
+        `apple,` prefix (the first entry of `/proc/device-tree/compatible`).
+        When set, it alone decides which Stage 2 is installed and under which
+        name: the build selects them, and only this board's CTXR image is
+        built. On the Mac and in a VM that boots the Mac's own disk the result
+        is the same. A Mac that is another board refuses the install. A VM
+        stages the Stage 2 as a trial for the next boot of the Mac, and must
+        have the real ESP, not a copy. If the Mac's Stage 1 loads a file other
+        than the packaged one, set `bootFile` as well.
+
+        Required while `aurora.stage2.enable` is on: Stage 2 carries the device
+        trees the kernel boots with, so a rebuild must know which Mac it is
+        for. Installer images record it in `/etc/nixos/machine.nix` on first
+        boot. On the Mac, this prints it:
+
+        ```
+        tr '\0' '\n' < /proc/device-tree/compatible | sed -n '1s/^apple,//p'
+        ```
+      '';
+    };
+    # Set only by flake.nix for the images, which are built before their Mac is
+    # known. An installed system must not set it. Without a board, a Mac detects
+    # its own at each install and a VM leaves Stage 2 unchanged.
+    genericImage = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      internal = true;
+      description = "Whether this system is an image for every Mac, built without `aurora.stage2.board`.";
     };
     enable = lib.mkOption {
       type = lib.types.bool;
@@ -225,6 +276,11 @@ in {
         || (config.boot.kernelPackages.kernel.auroraCtxrExecmem or false);
       message = "This aura has no monitor, so the kernel needs CONFIG_ARM64_CTXR_EXECMEM=y "
         + "(kernelCtxrExecmem in overlay.nix, with a kernel pin that has it).";
+    } {
+      assertion = !cfg.enable || cfg.genericImage || configured;
+      message = "Set aurora.stage2.board to this Mac's board, such as \"j704\", so rebuilds install the "
+        + "right Stage 2. On the Mac, this prints it: "
+        + "tr '\\0' '\\n' < /proc/device-tree/compatible | sed -n '1s/^apple,//p'";
     }];
     # Both install-grub.sh and install-systemd-boot.sh pass the default configuration as $1.
     boot.loader.grub.extraInstallCommands = lib.mkIf cfg.enable ''

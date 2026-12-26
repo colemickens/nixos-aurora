@@ -46,7 +46,7 @@ class NixosTrialTests(unittest.TestCase):
         patch.object(nixos_stage2.NixosUpdate, 'check_esp').start()
         self.flush = patch.object(nixos_stage2.NixosUpdate, 'flush_esp').start()
         self.env = {
-            'AURORA_STAGE2_DIR': '/stage2', 'AURORA_STAGE2_SOURCE': '/stage2/boot.bin',
+            'AURORA_STAGE2_DIR': '/stage2',
             'M1N1': '/stage2/aura.bin', 'AURORA_MONITOR_FREE_MARKER': '/stage2/monitor-free',
             'TARGET': '/esp/m1n1/boot.bin', 'ESP_ROOT': '/esp', 'ESP_DEVICE': '/dev/test-esp',
             'ESP_FSTYPE': 'vfat', 'AURORA_SYSTEM_PROFILES': '/nix/var/nix/profiles',
@@ -60,6 +60,7 @@ class NixosTrialTests(unittest.TestCase):
         self.attempts = self.root / 'var/lib/aurora-stage2/attempts'
         self.put('/proc/device-tree/compatible', b'apple,j413\0apple,t8112\0')
         self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b4\0')
+        self.built = '/stage2/boot.bin'  # The build's image for this Mac.
         self.payload = self.stage2(image(dtb('j413', cells=5)))
         self.generation(1, 'kernel-7.3', abi=1)
 
@@ -69,9 +70,24 @@ class NixosTrialTests(unittest.TestCase):
         path.write_bytes(content)
         return path
 
+    def digest(self, payload):
+        self.put(self.built + '.sha256', hashlib.sha256(payload).hexdigest().encode() + b'\n')
+
+    def configure(self, board, chip, name):
+        """The build with aurora.stage2.board: `name` is the m1n1/ file it selects."""
+        self.put('/stage2/board-compatible', f'apple,{board}\0apple,{chip}\0apple,arm-platform\0'.encode())
+        self.built = '/stage2/boot.bin' if name == 'boot.bin' else f'/stage2/ctxr/boot-ctxr-{board}.bin'
+        selected = self.root / 'stage2/selected'
+        selected.mkdir()
+        (selected / name).symlink_to('..' + self.built.removeprefix('/stage2'))
+
+    def vm(self):
+        self.put('/proc/device-tree/compatible', b'linux,dummy-virt\0')
+        (self.root / 'proc/device-tree/chosen/asahi,m1n1-stage1-version').unlink(missing_ok=True)
+
     def stage2(self, payload, abi=1):
-        self.put('/stage2/boot.bin', payload)
-        self.env['AURORA_STAGE2_SHA256'] = hashlib.sha256(payload).hexdigest()
+        self.put(self.built, payload)
+        self.digest(payload)
         if abi is None:
             (self.root / 'stage2/dtb-abi').unlink(missing_ok=True)
         else:
@@ -303,6 +319,132 @@ class NixosTrialTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.candidate.exists())
 
+    def test_a_vm_sharing_the_macs_esp_keeps_every_stage2(self):
+        self.vm()
+        self.put('/stage2/monitor-free', b'')
+        ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
+        self.update().check()
+        with patch('sys.stderr') as stderr:
+            self.install()
+        self.assertIn('not a Mac and aurora.stage2.board is not set',
+                      ''.join(call.args[0] for call in stderr.write.call_args_list))
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
+        self.assertEqual(ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertFalse(self.marker.exists())
+
+    def vm_for_j704(self):
+        self.vm()
+        self.put('/stage2/monitor-free', b'')
+        self.configure('j704', 't8142', 'boot-ctxr.bin')
+        self.ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
+        return self.stage2(image(dtb('j704', 't8142', cells=5)))
+
+    def test_a_vm_stages_the_declared_macs_stage2_and_the_mac_commits_it(self):
+        payload = self.vm_for_j704()
+        self.update().check()
+        self.install()
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.ctxr.with_name('boot-ctxr.bin.next').read_bytes(), payload)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/compatible', b'apple,j704\0apple,t8142\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b4\0')
+        self.trial_boot('m1n1/boot-ctxr.bin.next')
+        self.sane()
+        self.commit()
+        self.assertEqual(self.ctxr.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+
+    def test_a_vm_trial_on_a_discarded_esp_copy_can_be_staged_again(self):
+        payload = self.vm_for_j704()
+        self.install()
+        for name in ('boot-ctxr.bin.next', 'boot-ctxr.bin.next.json'):
+            self.ctxr.with_name(name).unlink()
+        self.marker.unlink()
+        self.install()
+        self.assertEqual(self.ctxr.with_name('boot-ctxr.bin.next').read_bytes(), payload)
+        self.assertTrue(self.marker.exists())
+
+    def test_a_vm_does_not_downgrade_the_macs_aura(self):
+        self.vm_for_j704()
+        self.ctxr.write_bytes(b'##aura_ver##1.0.0b23\0')
+        self.stage2(image(dtb('j704', 't8142'), aura=b'##aura_ver##1.0.0b20\0'))
+        self.install()
+        self.assertFalse(self.marker.exists())
+
+    def test_the_configured_board_selects_the_same_stage2_on_the_mac_and_in_a_vm(self):
+        self.put('/stage2/monitor-free', b'')
+        for board, chip, name, boot_file in (('j704', 't8142', 'boot-ctxr.bin', None),
+                                             ('j704', 't8142', 'boot-ctxr.bin', 'boot.bin'),
+                                             ('j413', 't8112', 'boot.bin', None)):
+            with self.subTest(board=board, boot_file=boot_file):
+                shutil.rmtree(self.root / 'stage2/selected', ignore_errors=True)
+                self.configure(board, chip, name)
+                found = []
+                for compatible in (f'apple,{board}\0apple,{chip}\0'.encode(), b'linux,dummy-virt\0', b''):
+                    self.put('/proc/device-tree/compatible', compatible)
+                    update = nixos_stage2.NixosUpdate(self.root, self.env, boot_file=boot_file)
+                    found.append((*update.selection(), update.target()))
+                target = boot_file or name
+                self.assertEqual(found, [(self.root / self.built.lstrip('/'), target,
+                                          self.root / 'esp/m1n1' / target)] * 3)
+
+    def test_the_configured_board_installs_the_same_trial_on_the_mac_and_in_a_vm(self):
+        payload = self.vm_for_j704()
+        self.install()
+        staged = self.esp()
+        for path in (self.marker, *self.ctxr.parent.glob('boot-ctxr.bin.next*'), *self.attempts.iterdir()):
+            path.unlink()
+        self.put('/proc/device-tree/compatible', b'apple,j704\0apple,t8142\0')
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b4\0')
+        self.install()
+        self.assertEqual(self.esp(), staged)
+        self.assertEqual(staged['m1n1/boot-ctxr.bin.next'], payload)
+
+    def test_the_configured_boards_bootfile_override_works_in_a_vm(self):
+        payload = self.vm_for_j704()
+        self.explicit('boot.bin').check()
+        self.explicit('boot.bin').install()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def test_a_mac_that_is_not_the_configured_board_is_refused(self):
+        self.vm_for_j704()
+        self.install()
+        self.trial_boot('m1n1/boot-ctxr.bin.next')
+        before = self.esp()
+        # Even one the build has an image for, and one that cannot be named.
+        self.put('/stage2/ctxr/boot-ctxr-j700.bin', image(dtb('j700', 't8140')))
+        for compatible, live in ((b'apple,j700\0apple,t8140\0', 'j700'), (b'apple,j413\0apple,t8112\0', 'j413'),
+                                 (b'apple,t8142\0', 'unknown')):
+            self.put('/proc/device-tree/compatible', compatible)
+            for mode in ('check', 'install', 'commit'):
+                with self.subTest(live=live, mode=mode), self.assertRaisesRegex(
+                        Refused, f'is j704, but this Mac is {live}'):
+                    getattr(self.update(), mode)()
+        self.assertEqual(self.esp(), before)
+
+    def test_a_configured_build_without_its_stage2_is_refused(self):
+        self.vm_for_j704()
+        before = self.esp()
+        (self.root / 'stage2/ctxr/boot-ctxr-j704.bin.sha256').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.install()
+        (self.root / 'stage2/selected/boot-ctxr.bin').unlink()
+        for mode in ('check', 'install'):
+            with self.subTest(mode), self.assertRaisesRegex(Refused, 'does not select one Stage 2'):
+                getattr(self.update(), mode)()
+        self.assertEqual(self.esp(), before)
+
+    def test_an_image_build_without_a_device_tree_still_writes_stage2(self):
+        (self.root / 'proc/device-tree/compatible').write_bytes(b'')
+        (self.root / 'proc/device-tree/chosen/asahi,m1n1-stage1-version').unlink()
+        self.install()
+        self.assertEqual(self.target.read_bytes(), self.payload)
+
     def test_unchanged_image_writes_nothing(self):
         self.target.write_bytes(self.payload)
         self.install()
@@ -310,7 +452,7 @@ class NixosTrialTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_digest_mismatch_is_refused(self):
-        self.env['AURORA_STAGE2_SHA256'] = '0' * 64
+        self.put('/stage2/boot.bin.sha256', b'0' * 64)
         with self.assertRaisesRegex(Refused, 'does not match its digest'):
             self.install()
         self.unchanged()
@@ -319,13 +461,13 @@ class NixosTrialTests(unittest.TestCase):
         self.put('/stage2/monitor-free', b'')
         self.put('/proc/device-tree/compatible', b'apple,j700\0apple,t8140\0')
         ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
-        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
+        self.built = '/stage2/ctxr/boot-ctxr-j700.bin'
         payload = self.stage2(image(dtb('j700', 't8140')))
         self.install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
         self.trial_boot('m1n1/boot-ctxr.bin.next')
         self.sane()
-        self.env['TARGET'] = '/esp/m1n1/boot.bin'  # The boot service names boot.bin.
+        del self.env['AURORA_STAGE2_DIR']  # As the boot service runs it.
         self.commit()
         self.assertEqual(ctxr.read_bytes(), payload)
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
@@ -340,6 +482,7 @@ class NixosTrialTests(unittest.TestCase):
     def macho(self):
         self.put('/stage2/monitor-free', b'')
         self.put('/proc/device-tree/compatible', b'apple,j614s\0apple,t6040\0')
+        self.built = '/stage2/ctxr/boot-ctxr-j614s.bin'
         return self.put('/esp/m1n1/boot-ctxr.bin', b'UNUSED-CTXR')
 
     def test_explicit_boot_bin_is_trialled_and_committed_on_macho(self):
@@ -382,8 +525,7 @@ class NixosTrialTests(unittest.TestCase):
 
     def test_check_compares_the_explicit_boot_file(self):
         self.macho()
-        payload = image(dtb('j614s', 't6040'))
-        self.put('/stage2/ctxr/boot-ctxr-j614s.bin', payload)
+        payload = self.stage2(image(dtb('j614s', 't6040')))
         self.target.write_bytes(payload)
         self.generation(2, 'kernel-old', abi=0)
         # No change to the file Stage 1 loads: the unused CTXR file must not
@@ -471,7 +613,6 @@ class NixosTrialTests(unittest.TestCase):
 
         # Default (non---boot-file) behavior on Stage 1 b5 with missing evidence is preserved.
         stage2_ver.unlink(missing_ok=True)
-        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
         self.install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
 
@@ -479,15 +620,12 @@ class NixosTrialTests(unittest.TestCase):
         ctxr = self.macho()
         self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b13\0')
         payload = self.stage2(image(dtb('j614s', 't6040')))
-        self.put('/stage2/ctxr/boot-ctxr-j614s.bin', payload)
         ctxr.write_bytes(payload)  # Default boot-ctxr.bin is already live.
         self.loaded(self.target.read_bytes())
         self.explicit('boot.bin').install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
         # Removing --boot-file before reboot must be refused by both check and install.
-        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
-        self.env['AURORA_STAGE2_SOURCE'] = '/stage2/ctxr/boot-ctxr-j614s.bin'
         for mode in ('check', 'install'):
             with self.subTest(state='armed', mode=mode), self.assertRaisesRegex(Refused, r'm1n1/boot\.bin\.next is armed'):
                 getattr(self.update(), mode)()
@@ -545,7 +683,6 @@ class NixosTrialTests(unittest.TestCase):
         # The name comes only from --boot-file; the commit and guard units start clean.
         ctxr = self.macho()
         self.env['AURORA_STAGE2_BOOT_FILE'] = 'boot.bin'
-        self.env['TARGET'] = '/esp/m1n1/boot-ctxr.bin'
         self.stage2(image(dtb('j614s', 't6040')))
         self.install()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
@@ -824,7 +961,7 @@ class NixosTrialTests(unittest.TestCase):
 
     def test_the_input_digest_is_checked_before_signing(self):
         self.signer(self.SIGN)
-        self.env['AURORA_STAGE2_SHA256'] = hashlib.sha256(self.payload + b'SIGAURSIGT1').hexdigest()
+        self.digest(self.payload + b'SIGAURSIGT1')
         with self.assertRaisesRegex(Refused, 'does not match its digest'):
             self.install()
         self.unchanged()

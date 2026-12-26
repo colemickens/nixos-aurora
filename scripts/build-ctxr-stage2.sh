@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Build ctxr/boot-ctxr-<board>.bin and a digest beside each, for the Macs that
-# boot m1n1/boot-ctxr.bin. This runs on every Mac's rebuild, so a problem here
-# only warns and leaves that board's file out. aurora-install-stage2 warns on the
-# Mac that needs a missing file.
+# boot m1n1/boot-ctxr.bin. With BOARD (aurora.stage2.board) only that board's
+# file is built, none if it does not boot one, and any problem fails the build:
+# the system could not update its Stage 2. Without it this runs on every Mac's
+# rebuild, so a problem only warns and leaves that board's file out;
+# aurora-stage2 warns on the Mac that needs a missing file.
 #
-#   build-ctxr-stage2.sh CHECK_STAGE2 PREPARE_STAGE2 PREPARE_CTXR BOOT_BIN AURA OUTPUT
+#   build-ctxr-stage2.sh CHECK_STAGE2 PREPARE_STAGE2 PREPARE_CTXR BOOT_BIN AURA OUTPUT [BOARD]
 set -uo pipefail
 
 check_stage2=$1
@@ -13,10 +15,18 @@ prepare_ctxr=$3
 boot_bin=$4
 aura=$5
 output=$6
+board=${7:-}
 
 warn() {
+  if [[ -n $board ]]; then
+    echo "build-ctxr-stage2: $*" >&2
+    exit 1
+  fi
   echo "build-ctxr-stage2: warning: $*" >&2
 }
+
+only=(--keep-going)
+[[ -z $board ]] || only=(--board "$board")
 
 boards=$(mktemp -d)
 mkdir -p "$output"
@@ -25,7 +35,7 @@ if ! python3 "$prepare_stage2" --combined "$boot_bin" --aura "$aura" \
   warn 'could not split the combined Stage 2, so this build has no Mach-O Stage 2 files'
   exit 0
 fi
-if ! python3 "$prepare_ctxr" --keep-going "$boards" "$output"; then
+if ! python3 "$prepare_ctxr" "${only[@]}" "$boards" "$output"; then
   warn 'could not prepare the Mach-O Stage 2 files'
   exit 0
 fi

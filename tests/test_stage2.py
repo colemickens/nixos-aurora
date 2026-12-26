@@ -214,7 +214,7 @@ class InstallStage2Tests(unittest.TestCase):
         # prefix at this boundary so it is applied exactly once.
         self.stub('aurora-stage2', f"""
 export AURORA_STAGE2_ROOT={shlex.quote(str(root))}
-for key in AURORA_STAGE2_DIR AURORA_STAGE2_SOURCE AURORA_TOPLEVEL AURORA_SYSTEM_PROFILES \\
+for key in AURORA_STAGE2_DIR AURORA_TOPLEVEL AURORA_SYSTEM_PROFILES \\
            AURORA_DEVICE_TREE_COMPATIBLE TARGET ESP_ROOT; do
     export "$key=${{!key#"$AURORA_STAGE2_ROOT"}}"
 done
@@ -265,6 +265,11 @@ exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
         directory.mkdir(exist_ok=True)
         (directory / f'boot-ctxr-{board}.bin').write_bytes(data)
         (directory / f'boot-ctxr-{board}.bin.sha256').write_text(hashlib.sha256(data).hexdigest() + '\n')
+
+    def configure(self, board, chip):
+        (self.source / 'board-compatible').write_bytes(compatible_file(board, chip))
+        (self.source / 'selected').mkdir()
+        (self.source / 'selected/boot-ctxr.bin').symlink_to(f'../ctxr/boot-ctxr-{board}.bin')
 
     def assert_frozen(self):
         self.assertEqual(self.target.read_bytes(), b'installed stage 2')
@@ -374,8 +379,6 @@ exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
         expected = {
             'TARGET': str(self.target), 'ESP_ROOT': str(self.esp), 'ESP_DEVICE': '/dev/fake1',
             'ESP_FSTYPE': 'vfat', 'AURORA_STAGE2_DIR': str(self.source),
-            'AURORA_STAGE2_SOURCE': str(self.source / 'boot.bin'),
-            'AURORA_STAGE2_SHA256': hashlib.sha256(stage2()).hexdigest(),
             'AURORA_TOPLEVEL': '/nix/store/example-toplevel',
             'AURORA_DEVICE_TREE_COMPATIBLE': str(self.compatible),
         }
@@ -453,9 +456,10 @@ exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
         result = self.run_install(options=('--boot-file', 'boot.bin'))
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = record.read_text().splitlines()
-        # The board's own image, written where the enrolled Stage 1 loads it.
+        # The helper takes the board's own image and writes it where the
+        # enrolled Stage 1 loads it.
         self.assertIn(f'TARGET={self.target}', lines)
-        self.assertIn(f'AURORA_STAGE2_SOURCE={self.source}/ctxr/boot-ctxr-j614s.bin', lines)
+        self.assertIn(f'AURORA_STAGE2_DIR={self.source}', lines)
         self.assertEqual(lines[-1], '--boot-file boot.bin install')
         self.assert_frozen()
 
@@ -609,11 +613,38 @@ exec {shlex.quote(sys.executable)} -I {shlex.quote(str(HELPER))} "$@"
         image_builder = (ROOT / 'scripts/build-image').read_text()
         self.assertIn('AURORA_DEVICE_TREE_COMPATIBLE=/dev/null \\\n', image_builder)
 
-    def test_another_machine_installs_boot_bin(self):
+    def test_another_machine_leaves_the_esp_alone(self):
+        # Such as a VM on the Mac's own disk: it cannot tell which file the Mac loads.
         (self.source / 'monitor-free').touch()
         self.compatible.write_bytes(b'linux,dummy-virt\0')
-        self.assertEqual(self.run_install().returncode, 0)
-        self.assertEqual(self.target.read_bytes(), stage2())
+        before = self.target.read_bytes()
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('not a Mac', result.stderr)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertFalse(self.ctxr.exists())
+
+    def test_a_vm_stages_the_declared_boards_file(self):
+        self.compatible.write_bytes(b'linux,dummy-virt\0')
+        payload = stage2(boards=('j704',))
+        self.write_ctxr_source('j704', payload)
+        self.configure('j704', 't8142')
+        self.ctxr.write_bytes(b'installed ctxr')
+        result = self.run_install()
+        # Only a trial looks at the ESP's device, which the fixture does not
+        # have: past the selection, before any write.
+        self.assertIn('/dev/fake1', result.stderr)
+        self.assertEqual(self.ctxr.read_bytes(), b'installed ctxr')
+        self.assert_frozen()
+
+    def test_a_mac_that_is_not_the_configured_board_is_refused(self):
+        self.write_ctxr_source('j704', stage2(boards=('j704',)))
+        self.write_ctxr_source('j700', stage2(boards=('j700',)))
+        self.configure('j704', 't8142')
+        self.compatible.write_bytes(compatible_file('j700', 't8140'))
+        result = self.run_install()
+        self.assert_untouched(result)
+        self.assertIn('is j704, but this Mac is j700', result.stderr)
         self.assertFalse(self.ctxr.exists())
 
 
@@ -972,7 +1003,7 @@ class BuildCtxrStage2Tests(unittest.TestCase):
         self.aura.write_bytes(self.AURA)
         self.output = self.root / 'ctxr'
 
-    def run_build(self, boards=None, padding=None, aura=None):
+    def run_build(self, boards=None, padding=None, aura=None, only=()):
         padding = padding or {}
         trees = b''.join(full_device_tree(board, chip, padding.get(board, 0))
                          for board, chip in (boards or self.BOARDS).items())
@@ -981,7 +1012,7 @@ class BuildCtxrStage2Tests(unittest.TestCase):
         scripts = ROOT / 'scripts'
         return subprocess.run(['bash', str(scripts / 'build-ctxr-stage2.sh'), str(scripts / 'check-stage2.py'),
                                str(scripts / 'prepare-stage2.py'), str(scripts / 'prepare-ctxr-stage2.py'),
-                               str(combined), str(self.aura), str(self.output)],
+                               str(combined), str(self.aura), str(self.output), *only],
                               capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(self.root)))
 
     def built(self):
@@ -1024,6 +1055,26 @@ class BuildCtxrStage2Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('could not split', result.stderr)
         self.assertEqual([name for name in self.built() if name.endswith('.bin')], [])
+
+    def test_a_configured_board_builds_only_its_own_file(self):
+        result = self.run_build(only=('j700',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.built(), ['boot-ctxr-j700.bin', 'boot-ctxr-j700.bin.sha256'])
+
+    def test_a_configured_board_that_boots_no_macho_stage1_needs_no_file(self):
+        result = self.run_build(only=('j274',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.built(), [])
+
+    def test_a_configured_boards_missing_file_fails_the_build(self):
+        cases = {'no such board': dict(only=('j999',)),
+                 'over the limit': dict(only=('j700',), padding={'j700': prepare_ctxr.MAX_STAGE2_BYTES}),
+                 'cannot be split': dict(only=('j700',), aura=b'SOME-OTHER-AURA-BUILD')}
+        for case, options in cases.items():
+            with self.subTest(case):
+                result = self.run_build(**options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse([name for name in self.built() if name.endswith('.sha256')])
 
 
 class FollowChannelTests(unittest.TestCase):

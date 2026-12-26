@@ -30,7 +30,7 @@ replacing fixed standard NixOS settings can require `lib.mkForce`.
 Factory images created by the Aurora Installer place three files in `/etc/nixos`:
 
 - `flake.nix`: imports the pinned Apple Silicon module, `default`, `image`, `installed`, both overlays, `machine.nix` and `owner.nix`, and exposes `nixosConfigurations.aurora` (plus your configured hostname).
-- `machine.nix`: stores the image's desktop profile, `aurora.imageLayout` (filesystem UUIDs and partition identities), `system.stateVersion` and, on Edge images, `aurora.edge.enable = true`. Keep this file as generated.
+- `machine.nix`: stores the image's desktop profile, `aurora.imageLayout` (filesystem UUIDs and partition identities), `system.stateVersion`, `aurora.stage2.board` (added on first boot) and, on Edge images, `aurora.edge.enable = true`. Keep this file as generated.
 - `owner.nix`: your local configuration. Edit this file and apply changes with `sudo nixos-rebuild switch --flake /etc/nixos#aurora`. If you declare your own `users.users.<name>` entry here on a desktop image, include `extraGroups = [ "wheel" ];` so NixOS keeps your `sudo` access across rebuilds.
 
 Example `/etc/nixos/owner.nix`:
@@ -72,6 +72,7 @@ module/overlay order as the installer-generated flake:
             aurora.overlays.default
           ];
           aurora.desktop = "minimal";
+          aurora.stage2.board = "j704"; # this Mac's board
         }
       ];
     };
@@ -79,7 +80,8 @@ module/overlay order as the installer-generated flake:
 }
 ```
 
-`hardware-configuration.nix` and `host.nix` are your machine's configuration,
+`aurora.stage2.board` is required; its [option reference](options.md#aurorastage2board)
+says how to find it. `hardware-configuration.nix` and `host.nix` are your machine's configuration,
 including its mounts, accounts and original state version. Leave
 `aurora.imageLayout` unset for an existing layout. The Apple Silicon installer
 must already have provisioned the Mac's boot environment.

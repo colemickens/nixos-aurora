@@ -153,6 +153,17 @@ installer and is never modified.
   can set `aurora.stage2.bootFile = "boot.bin";` after verifying the loaded
   file; the updater checks that the target exists and matches what Stage 1
   loaded before writing anything.
+- **Which Mac**: `aurora.stage2.board` (such as `"j704"`) decides the image and
+  the target file when the system is built, and only that board's CTXR image is
+  built; if it cannot be, the build fails. The live device tree is never used to
+  choose, only to refuse an install on a Mac that is another board. An
+  installed system must set it, or the configuration does not evaluate. Images
+  serve every Mac, so they are built without it.
+- **From a VM on the Mac's disk**: the VM cannot see which Mac it belongs to,
+  so Stage 2 is left unchanged unless `aurora.stage2.board` is set. With it, a
+  rebuild in the VM selects the same image and file as on the Mac, and stages
+  them as a trial for its next native boot. Give the VM the real ESP: changes to
+  a copy are lost.
 - **Checks and signing**: build-time validation ensures the Stage 2 image starts
   with the system's aura build and includes the device trees listed in
   `aurora.stage2.requiredBoards` (`j700`, `j616s` and `j614s` by default). At
