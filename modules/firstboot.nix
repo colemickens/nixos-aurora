@@ -202,6 +202,19 @@ in {
         JobRunningTimeoutSec=infinity
       '';
     });
+    # The image serves every Mac, so the board is only known on first boot.
+    systemd.services.aurora-record-stage2-board = {
+      description = "Record this Mac's board in /etc/nixos/machine.nix";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "local-fs.target" ];
+      before = [ "aurora-firstboot.service" ];
+      unitConfig.ConditionPathExists = [ "/var/lib/aurora/firstboot/pending" "/etc/nixos/machine.nix" ];
+      path = [ pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.runtimeShell} ${../scripts/record-stage2-board.sh} /etc/nixos/machine.nix";
+      };
+    };
     # The shared aurora-firstboot.service, declared here because the package
     # carries no unit files. On desktop images the desktop's own setup creates
     # the owner (Plasma Setup on KDE, GNOME Initial Setup on GNOME), whose

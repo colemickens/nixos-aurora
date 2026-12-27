@@ -158,7 +158,8 @@ installer and is never modified.
   built; if it cannot be, the build fails. The live device tree is never used to
   choose, only to refuse an install on a Mac that is another board. An
   installed system must set it, or the configuration does not evaluate. Images
-  serve every Mac, so they are built without it.
+  serve every Mac, so they are built without it; the first boot records it in
+  `/etc/nixos/machine.nix`.
 - **From a VM on the Mac's disk**: the VM cannot see which Mac it belongs to,
   so Stage 2 is left unchanged unless `aurora.stage2.board` is set. With it, a
   rebuild in the VM selects the same image and file as on the Mac, and stages
