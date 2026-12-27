@@ -316,7 +316,7 @@ in {
   aurora-sep = final.callPackage ./sep/package.nix { };
   # Use the same libinput release and ordered patches as alarm-aurora.
   libinput = prev.libinput.overrideAttrs (old: let
-    version = "1.32.0";
+    version = "1.33.1";
     revision = "be012da2ee6d1a734b73100db87d07a0ed69a33e";
     series = final.fetchurl {
       name = "alarm-aurora-${revision}.tar.gz";
@@ -327,7 +327,7 @@ in {
     inherit version;
     src = final.fetchurl {
       url = "https://gitlab.freedesktop.org/libinput/libinput/-/archive/${version}/libinput-${version}.tar.gz";
-      hash = "sha256-fdbBypZMhutoEMzWY5zaY05ovcpDvzr+w56U6UL6yNQ=";
+      hash = "sha256-U2OcnPt7fY9h+p6OFbdB6ujSJOO4Gdeqnr/W79of7Jg=";
     };
     postPatch = (old.postPatch or "") + ''
       tar -xzf ${series} -C "$TMPDIR" alarm-aurora-${revision}/packages/libinput
