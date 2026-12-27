@@ -677,9 +677,16 @@ in {
   # The patch (fedora-aurora#27, rebased on 1.2.37) reads the latency after the
   # new FFT rank is set. The install check runs every plugin the speaker graphs
   # use and compares its latency port with the measured impulse delay.
+  # 1.2.38 sets the rank first by itself, so its patch only fixes the size of the
+  # delay line; drop the older patch once nixpkgs is past 1.2.37.
   lsp-plugins = prev.lsp-plugins.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
-      (stableFile ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch)
+      (stableFile (
+        if final.lib.versionAtLeast old.version "1.2.38" then
+          ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use-1.2.38.patch
+        else
+          ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch
+      ))
     ];
     nativeInstallCheckInputs = (old.nativeInstallCheckInputs or [ ]) ++ [ final.lilv final.pkg-config ];
     doInstallCheck = true;
