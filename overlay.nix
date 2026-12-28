@@ -56,7 +56,7 @@ let
   x86 = guestPkgs "x86_64-linux";
   x86_32 = guestPkgs "i686-linux";
   kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
-    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
+    final.lib.recurseIntoAttrs ((final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
       inherit (final) lib callPackage path writeText writeShellScriptBin ccache openssl binutils aurora-bindgen;
       apfsEngine = final.aurora-apfs-engine;
@@ -66,6 +66,8 @@ let
       llvmPackages = kernelLLVM;
       kernelDtbAbi = kernelDtbAbi configDir;
       kernelPatches = _kernelPatches;
+    })).extend (self: _: {
+      virtio-rtc = self.callPackage ./pkgs/virtio-rtc.nix { };
     }))) { };
   userpages = name: final.callPackage ./pkgs/userpages.nix {
     src = source name;
@@ -88,7 +90,7 @@ let
         src = final.fetchurl { name = c.archive_file; url = c.source_url; hash = c.nix_hash; };
       }) (pin.extra_sources or { });
     })).overrideAttrs (old: {
-      # Preserve the conventional interface without retaining LLVM in GL's closure.
+      # Preserve the conventional interface; Rusticl is a separate package.
       passthru = old.passthru // { opencl = rusticl; };
     });
     aurora-lavapipe = final.callPackage ./lavapipe.nix hostArgs;
@@ -316,7 +318,7 @@ in {
   aurora-sep = final.callPackage ./sep/package.nix { };
   # Use the same libinput release and ordered patches as alarm-aurora.
   libinput = prev.libinput.overrideAttrs (old: let
-    version = "1.32.0";
+    version = "1.33.1";
     revision = "be012da2ee6d1a734b73100db87d07a0ed69a33e";
     series = final.fetchurl {
       name = "alarm-aurora-${revision}.tar.gz";
@@ -327,7 +329,7 @@ in {
     inherit version;
     src = final.fetchurl {
       url = "https://gitlab.freedesktop.org/libinput/libinput/-/archive/${version}/libinput-${version}.tar.gz";
-      hash = "sha256-fdbBypZMhutoEMzWY5zaY05ovcpDvzr+w56U6UL6yNQ=";
+      hash = "sha256-U2OcnPt7fY9h+p6OFbdB6ujSJOO4Gdeqnr/W79of7Jg=";
     };
     postPatch = (old.postPatch or "") + ''
       tar -xzf ${series} -C "$TMPDIR" alarm-aurora-${revision}/packages/libinput
@@ -659,10 +661,14 @@ in {
     pin = pins.aura;
     llvmPackages = kernelLLVM;
   };
-  uboot-asahi = prev.uboot-asahi.overrideAttrs (_old: {
+  uboot-asahi = prev.uboot-asahi.overrideAttrs (old: {
     src = source "uboot-aurora";
     version = pins.uboot-aurora.version;
     patches = [ ];
+    # U-Boot publishes this release string in /chosen/u-boot,version.
+    makeFlags = (old.makeFlags or [ ]) ++ [
+      "LOCALVERSION=-g${builtins.substring 0 12 pins.uboot-aurora.commit}"
+    ];
   });
   aurora-alsa-utils = (final.callPackage (final.path + "/pkgs/by-name/al/alsa-utils/package.nix") { }).overrideAttrs (old: {
     src = source "alsa-utils";
@@ -677,9 +683,16 @@ in {
   # The patch (fedora-aurora#27, rebased on 1.2.37) reads the latency after the
   # new FFT rank is set. The install check runs every plugin the speaker graphs
   # use and compares its latency port with the measured impulse delay.
+  # 1.2.38 sets the rank first by itself, so its patch only fixes the size of the
+  # delay line; drop the older patch once nixpkgs is past 1.2.37.
   lsp-plugins = prev.lsp-plugins.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
-      (stableFile ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch)
+      (stableFile (
+        if final.lib.versionAtLeast old.version "1.2.38" then
+          ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use-1.2.38.patch
+        else
+          ./patches/lsp-plugins/1000-loud_comp-report-the-latency-of-the-FFT-size-in-use.patch
+      ))
     ];
     nativeInstallCheckInputs = (old.nativeInstallCheckInputs or [ ]) ++ [ final.lilv final.pkg-config ];
     doInstallCheck = true;

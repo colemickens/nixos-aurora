@@ -93,6 +93,7 @@
         uboot = pkgs.uboot-asahi;
         kernel = pkgs.linux-asahi.kernel;
         kernel-edge = pkgs.auroraEdgePackages.linux-asahi.kernel;
+        virtio-rtc = pkgs.linux-asahi.virtio-rtc;
         userpages = pkgs.aurora-userpages;
         userpages-edge = pkgs.auroraEdgePackages.aurora-userpages;
         proton = pkgs.aurora-proton;

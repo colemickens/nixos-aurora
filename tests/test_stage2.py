@@ -873,7 +873,7 @@ class PrepareCtxrStage2Tests(unittest.TestCase):
         self.assertIn('passthru = (old.passthru or { }) // { inherit auraMonitorFree; };',
                       (ROOT / 'pkgs/aura.nix').read_text())
         installed = (ROOT / 'modules/installed.nix').read_text()
-        self.assertIn('assertion = !(aura.auroraMonitorFree or false)\n'
+        self.assertIn('assertion = !(aura.auraMonitorFree or false)\n'
                       '        || (config.boot.kernelPackages.kernel.auroraCtxrExecmem or false);', installed)
 
     def test_the_kernel_build_refuses_a_flag_its_configuration_disagrees_with(self):

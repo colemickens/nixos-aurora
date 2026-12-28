@@ -31,7 +31,7 @@ in
     ./firstboot.nix ./plasma-setup.nix ./gnome-initial-setup.nix ./sep.nix ./camera-denoise.nix ./kbd-light.nix ./panel-nits.nix ./btsync.nix ./wifisync.nix ./fido.nix ./awdl.nix ./sep-luks.nix
     ./userpages.nix ./boot-splash.nix ./speakerguardd-v2.nix ./speaker-upgrade.nix ./wifi-firmware.nix ./steam.nix
     ./power-budget.nix ./gamemode.nix ./diag.nix ./secure-boot.nix ./cec.nix ./control.nix ./m5-platform.nix
-    ./nixpkgs-grub.nix ./nixpkgs-systemd-boot.nix ./video.nix ];
+    ./nixpkgs-grub.nix ./video.nix ];
   options.aurora.desktop = lib.mkOption {
     type = lib.types.enum [ "kde" "gnome" "minimal" ];
     default = "kde";
@@ -73,17 +73,6 @@ in
     boot.loader.grub.efiSupport = lib.mkDefault true;
     boot.loader.grub.efiInstallAsRemovable = lib.mkDefault true;
     boot.loader.grub.device = lib.mkDefault "nodev";
-    # MTE stays off on the M5 (T8142) until it is qualified there. The M5 Pro
-    # and Max (T6050) run with MTE: aura reserves the tag storage, and without
-    # that reservation the kernel keeps MTE off by itself.
-    boot.loader.grub.extraInstallCommands = ''
-      if ${pkgs.coreutils}/bin/tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null \
-          | ${pkgs.gnugrep}/bin/grep -qx 'apple,t8142'; then
-        for cfg in ${lib.concatMapStringsSep " " (b: lib.escapeShellArg "${b.path}/grub/grub.cfg") config.boot.loader.grub.mirroredBoots}; do
-          ${pkgs.gnused}/bin/sed -i -E '/^[[:space:]]*linux[[:space:]]/{/[[:space:]]arm64\.nomte([[:space:]]|$)/!s/$/ arm64.nomte/}' "$cfg"
-        done
-      fi
-    '';
     # Every generation, the image's included, records its kernel's DT ABI
     # generation (kernel/dtb-abi), so Stage 2 updates know which device trees
     # each configuration GRUB lists can boot (modules/installed.nix). A kernel

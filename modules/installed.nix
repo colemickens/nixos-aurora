@@ -272,7 +272,7 @@ in {
     # a kernel built with CONFIG_ARM64_CTXR_EXECMEM keeps its code inside it. This
     # checks the kernel this system boots, so an overridden kernel is checked too.
     assertions = [{
-      assertion = !(aura.auroraMonitorFree or false)
+      assertion = !(aura.auraMonitorFree or false)
         || (config.boot.kernelPackages.kernel.auroraCtxrExecmem or false);
       message = "This aura has no monitor, so the kernel needs CONFIG_ARM64_CTXR_EXECMEM=y "
         + "(kernelCtxrExecmem in overlay.nix, with a kernel pin that has it).";
