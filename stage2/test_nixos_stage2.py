@@ -356,6 +356,14 @@ class NixosTrialTests(unittest.TestCase):
         self.assertEqual(self.ctxr.read_bytes(), payload)
         self.assertFalse(self.marker.exists())
 
+    def test_a_vm_checks_without_a_target(self):
+        # As modules/installed.nix runs it: only install-stage2.sh sets TARGET.
+        self.vm_for_j704()
+        del self.env['TARGET']
+        self.update().check()
+        self.ctxr.unlink()
+        self.update().check()
+
     def test_a_vm_trial_on_a_discarded_esp_copy_can_be_staged_again(self):
         payload = self.vm_for_j704()
         self.install()

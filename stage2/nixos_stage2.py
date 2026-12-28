@@ -198,6 +198,10 @@ class NixosUpdate(bootchain.Update):
             raise Refused('the entry point has not mounted a target ESP')
         return self.path(name).with_name(self.selection()[1])
 
+    def esp_target(self):
+        """The same file as target(), for `check`, which runs without a TARGET."""
+        return self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / self.selection()[1]
+
     def supports_trial(self):
         # Off the Mac its Stage 1 version is unknown. Stage a trial anyway: a
         # Stage 1 without aura-try ignores it and boots the live file.
@@ -205,7 +209,7 @@ class NixosUpdate(bootchain.Update):
 
     def stage2_version(self):
         if self.for_mac:
-            target = self.target()
+            target = self.esp_target()
             return (bootchain.aura_tag(target.read_bytes()) or '' if target.is_file() else ''), True
         return super().stage2_version()
 
@@ -510,8 +514,8 @@ class NixosUpdate(bootchain.Update):
     def check(self):
         """Before a switch: refuse a Stage 2 change the listed generations cannot boot."""
         self.check_board()
-        source, name = self.selection()
-        target = self.path(self.env.get('ESP_ROOT', '/boot/efi')) / 'm1n1' / name
+        source = self.selection()[0]
+        target = self.esp_target()
         self.check_other_trial(target)
         if self.missing(source):
             return  # install only warns; nothing is written.
