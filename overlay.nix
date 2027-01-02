@@ -56,7 +56,7 @@ let
   x86 = guestPkgs "x86_64-linux";
   x86_32 = guestPkgs "i686-linux";
   kernelPackages = sourceName: configDir: final.lib.makeOverridable ({ _kernelPatches ? [ ] }:
-    final.lib.recurseIntoAttrs (final.linuxPackagesFor (import ./pkgs/kernel.nix {
+    final.lib.recurseIntoAttrs ((final.linuxPackagesFor (import ./pkgs/kernel.nix {
       # Preserve buildLinux's .override API (features, extraMakeFlags, ...).
       inherit (final) lib callPackage path writeText writeShellScriptBin ccache openssl binutils aurora-bindgen;
       apfsEngine = final.aurora-apfs-engine;
@@ -66,6 +66,8 @@ let
       llvmPackages = kernelLLVM;
       kernelDtbAbi = kernelDtbAbi configDir;
       kernelPatches = _kernelPatches;
+    })).extend (self: _: {
+      virtio-rtc = self.callPackage ./pkgs/virtio-rtc.nix { };
     }))) { };
   userpages = name: final.callPackage ./pkgs/userpages.nix {
     src = source name;
